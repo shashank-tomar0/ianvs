@@ -1,0 +1,41 @@
+# Runs the llm_simple_qa single-task learning example (Qwen2.5-0.5B-Instruct through
+# Hugging Face Transformers) in the Simulation Sandbox, on a simulated 2-core, 4 GB edge
+# device, with the example's own benchmarking job, test environment and algorithm,
+# unchanged. The blocks below are added to the example's job. The example reads its
+# dataset from ./dataset/llm_simple_qa, which the sandbox finds through the test
+# environment and copies onto the edge node. Its model is the Hugging Face id
+# Qwen/Qwen2.5-0.5B-Instruct (about 1 GB), which Transformers first looks up as a
+# directory relative to the working directory, the Ianvs root, before it downloads it.
+# The model is downloaded once into ./Qwen on the host; the sandbox copies it onto the edge
+# node (data_paths) and the test case loads it from there, instead of downloading it at
+# every run through the emulated network. From the Ianvs root:
+#   python examples/llm_simple_qa/scripts/02_prepare_dataset.py --overwrite
+#   hf download Qwen/Qwen2.5-0.5B-Instruct --local-dir ./Qwen/Qwen2.5-0.5B-Instruct
+#   ianvs -f examples/llm_simple_qa/benchmarkingjob.yaml \
+#         -s tests/simulation/llm_simple_qa/sandbox.yaml
+simulation:
+  cloud_number: 1
+  edge_number: 1
+  cluster_name: "llm-simple-qa-sandbox"
+  kubeedge_version: "v1.21.0"
+sandbox_profile:
+  enabled: true
+  # the example's inventory entry is validated on Python 3.8
+  base_image: "python:3.8-slim"
+  # the example's own requirements: transformers, torch and accelerate
+  requirements:
+    - "./examples/llm_simple_qa/requirements.txt"
+  # the edge node has no GPU: CPU-only PyTorch, instead of the CUDA build (about 2 GB)
+  pip_extra_index_url: "https://download.pytorch.org/whl/cpu"
+  # the model, downloaded beforehand (see above); no config of the example references it
+  data_paths: [ "./Qwen" ]
+  # up to 512 generated tokens for each of the 10 questions, on 2 cores
+  timeout: 3600
+  system_metrics: "all"
+device_simulation:
+  # the 2-core, 4 GB device of the pre-test; the single-task default (1024 MiB, 1 core)
+  # is below the size of the model's weights
+  max_memory_mb: 4096
+  max_cpu_cores: 2
+  network_bandwidth_mbps: 50
+  network_latency_ms: 20
