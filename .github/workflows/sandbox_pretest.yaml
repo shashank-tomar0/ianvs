@@ -33,7 +33,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install ./resources/third_party/sedna-0.6.0.2-py3-none-any.whl
           python -m pip install -r requirements.txt
-          python -m pip install .
+          python -m pip install -e .
       - name: Run sandbox_example
         run: |
           set -o pipefail
@@ -81,7 +81,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install ./resources/third_party/sedna-0.6.0.2-py3-none-any.whl
           python -m pip install -r requirements.txt
-          python -m pip install . huggingface_hub tabulate
+          python -m pip install -e . huggingface_hub tabulate
       - name: Prepare the dataset and the model
         run: |
           python examples/llm_simple_qa/scripts/02_prepare_dataset.py --overwrite
