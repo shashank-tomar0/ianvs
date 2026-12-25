@@ -1,0 +1,117 @@
+name: SANDBOX PRE-TEST
+
+# Runs the Simulation Sandbox on a GitHub-hosted runner (kubeedge/ianvs#1164 pre-test):
+# - sandbox-example: tests/simulation/sandbox_example, whose three test cases must end as
+#   SUCCESS, OOM_FAILURE and EXEC_FAILURE, with the system metric columns in the
+#   leaderboard and no cluster left behind;
+# - llm-simple-qa: examples/llm_simple_qa, unchanged, in the sandbox on a 2-core, 4 GB
+#   simulated device (tests/simulation/llm_simple_qa/sandbox.yaml).
+on:
+  push:
+    branches: [ 'pretest/**' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sandbox-example:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.9"
+      - name: Host
+        run: |
+          uname -r; nproc; free -m; stat -fc %T /sys/fs/cgroup
+          docker version --format 'docker {{.Server.Version}}'
+          kind version; kubectl version --client; helm version --short
+      - name: Install Ianvs
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ./resources/third_party/sedna-0.6.0.2-py3-none-any.whl
+          python -m pip install -r requirements.txt
+          python -m pip install .
+      - name: Run sandbox_example
+        run: |
+          set -o pipefail
+          ianvs -f tests/simulation/sandbox_example/benchmarkingjob.yaml 2>&1 | tee sandbox_example.log
+      - name: Check the leaderboard and the teardown
+        run: |
+          python - <<'EOF'
+          import sys
+          import pandas as pd
+          df = pd.read_csv("workspace/sandbox_example/sandbox_example/rank/all_rank.csv")
+          pd.set_option("display.width", 250, "display.max_columns", None)
+          print(df.to_string())
+          expected = {"SUCCESS", "OOM_FAILURE", "EXEC_FAILURE"}
+          statuses = set(df["status"])
+          metrics = {"wall_time_s", "peak_memory_mb", "cpu_utilization_avg",
+                     "memory_utilization_avg", "network_profile"}
+          missing = metrics - set(df.columns)
+          ok = statuses == expected and len(df) == 3 and not missing
+          print("statuses:", sorted(statuses), "missing metric columns:", sorted(missing))
+          sys.exit(0 if ok else 1)
+          EOF
+          clusters=$(kind get clusters 2>/dev/null)
+          echo "clusters left: ${clusters:-none}"
+          [ -z "$clusters" ]
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sandbox-example
+          path: |
+            sandbox_example.log
+            workspace/
+      - if: always()
+        run: kind delete clusters --all
+
+  llm-simple-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.9"
+      - name: Install Ianvs
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ./resources/third_party/sedna-0.6.0.2-py3-none-any.whl
+          python -m pip install -r requirements.txt
+          python -m pip install . huggingface_hub tabulate
+      - name: Prepare the dataset and the model
+        run: |
+          python examples/llm_simple_qa/scripts/02_prepare_dataset.py --overwrite
+          hf download Qwen/Qwen2.5-0.5B-Instruct --local-dir ./Qwen/Qwen2.5-0.5B-Instruct
+          du -sh Qwen
+      - name: Run llm_simple_qa in the sandbox (2 cores, 4096 MiB)
+        run: |
+          set -o pipefail
+          ianvs -f examples/llm_simple_qa/benchmarkingjob.yaml \
+                -s tests/simulation/llm_simple_qa/sandbox.yaml 2>&1 | tee llm_simple_qa.log
+      - name: System metrics
+        if: always()
+        run: |
+          python - <<'EOF'
+          import pandas as pd
+          df = pd.read_csv("workspace/benchmarkingjob/rank/all_rank.csv")
+          cols = [c for c in ["status", "acc", "peak_memory_mb", "memory_utilization_avg",
+                              "cpu_utilization_avg", "cpu_utilization_max",
+                              "cpu_cores_used_avg", "wall_time_s", "network_profile"]
+                  if c in df.columns]
+          pd.set_option("display.width", 250, "display.max_columns", None)
+          print(df.to_string())
+          print(df[cols].to_markdown(index=False))
+          EOF
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: llm-simple-qa
+          path: |
+            llm_simple_qa.log
+            workspace/
+      - if: always()
+        run: kind delete clusters --all
