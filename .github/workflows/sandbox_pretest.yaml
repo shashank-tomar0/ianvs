@@ -10,6 +10,14 @@ on:
   push:
     branches: [ 'pretest/**' ]
   workflow_dispatch:
+    inputs:
+      memory_mb:
+        description: "max_memory_mb of the simulated device for llm_simple_qa"
+        default: "4096"
+      smoke:
+        description: "one question instead of ten"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,10 +92,14 @@ jobs:
           python -m pip install -e . huggingface_hub tabulate
       - name: Prepare the dataset and the model
         run: |
-          python examples/llm_simple_qa/scripts/02_prepare_dataset.py --overwrite
+          python examples/llm_simple_qa/scripts/02_prepare_dataset.py --overwrite \
+            ${{ inputs.smoke && '--smoke' || '' }}
+          sed -i "s/max_memory_mb: 4096/max_memory_mb: ${{ inputs.memory_mb || '4096' }}/" \
+            tests/simulation/llm_simple_qa/sandbox.yaml
+          grep -n max_memory_mb tests/simulation/llm_simple_qa/sandbox.yaml
           hf download Qwen/Qwen2.5-0.5B-Instruct --local-dir ./Qwen/Qwen2.5-0.5B-Instruct
           du -sh Qwen
-      - name: Run llm_simple_qa in the sandbox (2 cores, 4096 MiB)
+      - name: Run llm_simple_qa in the sandbox (2 cores)
         run: |
           set -o pipefail
           ianvs -f examples/llm_simple_qa/benchmarkingjob.yaml \
